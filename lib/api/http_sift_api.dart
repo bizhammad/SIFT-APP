@@ -9,7 +9,7 @@ import 'sift_api.dart';
 /// Server address. Override with `--dart-define=SIFT_API_URL=https://...`.
 const kApiBaseUrl = String.fromEnvironment(
   'SIFT_API_URL',
-  defaultValue: 'http://sift-api.adork.net',
+  defaultValue: 'https://sift-api.adork.net',
 );
 
 /// Access + refresh tokens in the platform keychain / keystore.
