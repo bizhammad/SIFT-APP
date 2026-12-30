@@ -9,21 +9,20 @@ import '../services/auth_service.dart';
 import '../services/chat_service.dart';
 import '../services/connectivity_service.dart';
 import '../services/library_repository.dart';
-import '../services/notification_service.dart';
 import '../services/session.dart';
 import '../services/share_intake.dart';
 import '../theme/sift_theme.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/ios.dart';
 import '../widgets/sift_ui.dart';
+import 'home/ask_tab.dart';
 import 'home/home_tab.dart';
 import 'home/library_tab.dart';
-import 'home/notifications_screen.dart';
 import 'home/profile_tab.dart';
 import 'library/save_link_sheet.dart';
 import 'welcome_screen.dart';
 
-/// Signed-in shell: four tabs under the floating frosted nav.
+/// Signed-in shell: four tabs + quick-save FAB under the floating frosted nav.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -65,11 +64,10 @@ final _navItems = [
     activeIcon: CupertinoIcons.book_fill,
     label: 'Library',
   ),
-  SiftNavItem(
-    icon: CupertinoIcons.bell,
-    activeIcon: CupertinoIcons.bell_fill,
-    label: 'Alerts',
-    badge: NotificationService.instance.unread,
+  const SiftNavItem(
+    icon: CupertinoIcons.chat_bubble_2,
+    activeIcon: CupertinoIcons.chat_bubble_2_fill,
+    label: 'Ask',
   ),
   const SiftNavItem(
     icon: CupertinoIcons.person,
@@ -148,7 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   HomeTab(onOpenTab: _select),
                   const LibraryTab(),
-                  const NotificationsScreen(asTab: true),
+                  const AskTab(),
                   const ProfileTab(),
                 ],
               ),

@@ -14,6 +14,7 @@ import 'package:sift/screens/home_screen.dart';
 import 'package:sift/screens/splash_screen.dart';
 import 'package:sift/screens/welcome_screen.dart';
 import 'package:sift/services/auth_service.dart';
+import 'package:sift/services/chat_formatting.dart';
 import 'package:sift/services/chat_service.dart';
 import 'package:sift/services/connectivity_service.dart';
 import 'package:sift/services/library_repository.dart';
@@ -270,14 +271,17 @@ void main() {
     expect(find.text('Hi, Ali'), findsWidgets);
   });
 
-  testWidgets('notifications: bell opens list, clear all shows caught-up state',
+  testWidgets('notifications: header bell opens list, clear all shows caught-up state',
       (tester) async {
     await tester.pumpWidget(app());
     await passSplash(tester);
     await createAccount(tester);
 
-    await openTab(tester, 'nav-Alerts');
-    await pumpFor(tester, 400);
+    // Alerts left the bottom nav; the bell lives in the Home header.
+    expect(find.byKey(const ValueKey('nav-Alerts')), findsNothing);
+    expect(find.byKey(const ValueKey('nav-Ask')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('home-notifications')));
+    await pumpFor(tester, 500);
     expect(find.text('Welcome to Sift'), findsOneWidget);
     expect(find.text('3 unread'), findsOneWidget);
     await tester.tap(find.text('Mark all as read'));
@@ -292,23 +296,26 @@ void main() {
     expect(find.text("You're all caught up"), findsOneWidget);
   });
 
-  testWidgets('Ask Sift: new chat gets a reply and shows in recent chats',
+  testWidgets('Ask Sift: inline prompt starts a chat and shows in history',
       (tester) async {
     await tester.pumpWidget(app());
     await passSplash(tester);
     await createAccount(tester);
 
-    await tester.tap(find.text('Chats'));
-    await pumpFor(tester, 500);
-    expect(find.text('No chats yet'), findsOneWidget);
-    await tester.tap(find.text('New chat').last);
-    await pumpFor(tester, 700);
-    expect(find.text('What would you like to know?'), findsOneWidget);
+    // Home no longer carries a duplicate Chats shortcut.
+    expect(find.text('Chats'), findsNothing);
 
-    await tester.enterText(field('Ask Sift…'), 'Remember that I love pasta');
+    await openTab(tester, 'nav-Ask');
+    expect(find.text('No chats yet'), findsOneWidget);
+    expect(find.byTooltip('New chat'), findsNothing);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('ask-hub-input')),
+      'Remember that I love pasta',
+    );
     await tester.pump();
-    await tester.tap(find.byTooltip('Send'));
-    await pumpFor(tester, 3000);
+    await tester.tap(find.byKey(const ValueKey('ask-hub-submit')));
+    await pumpFor(tester, 1200);
     expect(find.text('Remember that I love pasta'), findsWidgets);
     expect(find.textContaining("I'll remember that"), findsOneWidget);
     // the action shows as a chip under the reply
@@ -323,10 +330,29 @@ void main() {
 
     await tester.tap(find.byIcon(CupertinoIcons.chevron_back));
     await pumpFor(tester, 700);
-    expect(find.text('Recent chats'.toUpperCase()), findsOneWidget);
-    expect(find.text('Remember that I love pasta'), findsOneWidget);
-    // and it is listed in Memory
+    await pumpFor(tester, 200);
+    expect(find.text('RECENT CHATS'), findsOneWidget);
+    expect(find.text('TODAY'), findsOneWidget);
+    expect(find.text('Remembered: Love Pasta'), findsOneWidget);
+    expect(find.text('Remember that I love pasta'), findsNothing);
+    // and it is listed in Memory with a subtle count badge
     expect(find.textContaining('Sift remembers 1 thing about you'), findsOneWidget);
+    expect(find.byKey(const ValueKey('memory-count-badge')), findsOneWidget);
+    expect(find.text('1 item'), findsOneWidget);
+  });
+
+  test('chat formatting strips Markdown and generates concise titles', () {
+    expect(
+      stripMarkdownForPreview(
+        '# Weekly summary\n\n- **Bold point** with `code`\n- [A link](https://example.com)',
+      ),
+      'Weekly summary Bold point with code A link',
+    );
+    expect(
+      suggestChatTitle(query: 'Remember that I love pasta', reply: "Got it, I'll remember that."),
+      'Remembered: Love Pasta',
+    );
+    expect(suggestChatTitle(query: 'Hi', reply: "Hi! I'm Sift."), 'New conversation');
   });
 
   testWidgets('setup: answers suggest starter libraries that get created',

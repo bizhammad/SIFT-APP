@@ -9,7 +9,6 @@ import '../../services/notification_service.dart';
 import '../../state/providers.dart';
 import '../../theme/sift_theme.dart';
 import '../../widgets/api_errors.dart';
-import '../../widgets/avatar/sift_avatar.dart';
 import '../../widgets/home/ask_prompt_bar.dart';
 import '../../widgets/home/home_utilities.dart';
 import '../../widgets/home/onboarding_digest_card.dart';
@@ -20,7 +19,6 @@ import '../library/item_actions.dart';
 import '../library/item_detail_screen.dart';
 import '../library/save_link_sheet.dart';
 import '../library/search_screen.dart';
-import 'ask_tab.dart';
 import 'chat_screen.dart';
 import 'notifications_screen.dart';
 import 'personalization_screen.dart';
@@ -29,7 +27,7 @@ class HomeTab extends ConsumerWidget {
   const HomeTab({super.key, required this.onOpenTab});
 
   /// Switches the shell to another tab
-  /// (0 home, 1 library, 2 alerts, 3 you/profile).
+  /// (0 home, 1 library, 2 ask, 3 you/profile).
   final ValueChanged<int> onOpenTab;
 
   Future<void> _onMoreItem(
@@ -142,22 +140,12 @@ class HomeTab extends ConsumerWidget {
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          Tooltip(
-            message: 'Profile & settings',
-            child: GestureDetector(
-              key: const ValueKey('home-avatar'),
-              onTap: () {
-                Haptics.selection();
-                onOpenTab(3);
-              },
-              // small avatars stay on their first frame
-              child: SiftAvatar(id: me?.avatarId ?? 'fox', size: 36, initial: me?.initial),
-            ),
-          ),
+          const SizedBox(width: 4),
+          const NotificationBell(),
         ],
       ),
-      bottomPadding: SiftSpace.navClearance + SiftSpace.lg,
+      bottomPadding:
+          SiftSpace.navClearance + MediaQuery.paddingOf(context).bottom + SiftSpace.xl,
       slivers: [
         CupertinoSliverRefreshControl(
           onRefresh: () => LibraryRepository.instance.sync(full: true),
@@ -189,7 +177,6 @@ class HomeTab extends ConsumerWidget {
               ),
               AskPromptBar(
                 onSubmit: (prompt) => ChatScreen.openNew(context, initialPrompt: prompt),
-                onOpenHistory: () => AskTab.open(context, previous: 'Home'),
               ),
               const SizedBox(height: SiftSpace.lg),
               if (loading || items.isNotEmpty)
@@ -320,6 +307,7 @@ class NotificationBell extends StatelessWidget {
         return Tooltip(
           message: 'Notifications',
           child: CupertinoButton(
+            key: const ValueKey('home-notifications'),
             padding: const EdgeInsets.all(6),
             minimumSize: const Size(44, 44),
             onPressed: () {

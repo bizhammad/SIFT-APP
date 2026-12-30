@@ -325,6 +325,43 @@ class _HomeRecentCard extends StatelessWidget {
                                 left: 8,
                                 child: StatusBadge(status: item.status),
                               ),
+                            Positioned(
+                              top: 6,
+                              right: 6,
+                              child: Builder(
+                                builder: (btnCtx) => Tooltip(
+                                  message: 'More actions',
+                                  child: Semantics(
+                                    button: true,
+                                    label: 'More actions for ${item.displayTitle}',
+                                    child: CupertinoButton(
+                                      key: ValueKey('recent-more-${item.id}'),
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: const Size(28, 28),
+                                      onPressed: () => onMore(btnCtx),
+                                      child: Container(
+                                        width: 28,
+                                        height: 28,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: const Color(0xE6FFFDF8),
+                                          border: Border.all(
+                                            color: SiftColors.glassStroke,
+                                          ),
+                                          boxShadow: SiftShadows.glass,
+                                        ),
+                                        child: const Icon(
+                                          CupertinoIcons.ellipsis,
+                                          size: 16,
+                                          color: SiftColors.text,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -336,36 +373,17 @@ class _HomeRecentCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  item.displayTitle,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: SiftText.titleSm.copyWith(
-                                    fontSize: 14,
-                                    height: 1.28,
-                                  ),
-                                ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: Text(
+                              item.displayTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: SiftText.titleSm.copyWith(
+                                fontSize: 14,
+                                height: 1.28,
                               ),
-                              Builder(
-                                builder: (btnCtx) => Tooltip(
-                                  message: 'More actions',
-                                  child: CupertinoButton(
-                                    padding: const EdgeInsets.all(4),
-                                    minimumSize: const Size(28, 28),
-                                    onPressed: () => onMore(btnCtx),
-                                    child: const Icon(
-                                      CupertinoIcons.ellipsis,
-                                      size: 18,
-                                      color: SiftColors.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
                           const SizedBox(height: 2),
                           Padding(

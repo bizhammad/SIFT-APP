@@ -19,12 +19,10 @@ class AskPromptBar extends StatefulWidget {
   const AskPromptBar({
     super.key,
     required this.onSubmit,
-    this.onOpenHistory,
     this.starterPrompts = kHomeStarterPrompts,
   });
 
   final ValueChanged<String> onSubmit;
-  final VoidCallback? onOpenHistory;
   final List<String> starterPrompts;
 
   @override
@@ -147,30 +145,21 @@ class _AskPromptBarState extends State<AskPromptBar> {
         const SizedBox(height: SiftSpace.xs + 2),
         SizedBox(
           height: 34,
-          child: ListView(
+          child: ListView.separated(
             scrollDirection: Axis.horizontal,
             clipBehavior: Clip.none,
-            children: [
-              if (widget.onOpenHistory != null) ...[
-                _PromptChip(
-                  icon: CupertinoIcons.chat_bubble_2,
-                  label: 'Chats',
-                  subtle: true,
-                  onTap: widget.onOpenHistory!,
-                ),
-                const SizedBox(width: 8),
-              ],
-              for (var i = 0; i < widget.starterPrompts.length; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
-                _PromptChip(
-                  label: widget.starterPrompts[i],
-                  onTap: () {
-                    Haptics.selection();
-                    widget.onSubmit(widget.starterPrompts[i]);
-                  },
-                ),
-              ],
-            ],
+            itemCount: widget.starterPrompts.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (context, i) {
+              final prompt = widget.starterPrompts[i];
+              return _PromptChip(
+                label: prompt,
+                onTap: () {
+                  Haptics.selection();
+                  widget.onSubmit(prompt);
+                },
+              );
+            },
           ),
         ),
       ],
@@ -179,17 +168,10 @@ class _AskPromptBarState extends State<AskPromptBar> {
 }
 
 class _PromptChip extends StatelessWidget {
-  const _PromptChip({
-    required this.label,
-    required this.onTap,
-    this.icon,
-    this.subtle = false,
-  });
+  const _PromptChip({required this.label, required this.onTap});
 
   final String label;
   final VoidCallback onTap;
-  final IconData? icon;
-  final bool subtle;
 
   @override
   Widget build(BuildContext context) {
@@ -199,34 +181,17 @@ class _PromptChip extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           alignment: Alignment.center,
-          decoration: ShapeDecoration(
-            shape: StadiumBorder(
-              side: BorderSide(
-                color: subtle
-                    ? SiftColors.outlineVariant.withValues(alpha: 0.7)
-                    : SiftColors.glassStroke,
-              ),
-            ),
-            color: subtle
-                ? SiftColors.surfaceCream.withValues(alpha: 0.75)
-                : const Color(0x99FFFFFF),
+          decoration: const ShapeDecoration(
+            shape: StadiumBorder(side: BorderSide(color: SiftColors.glassStroke)),
+            color: Color(0x99FFFFFF),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 13, color: SiftColors.goldDeep),
-                const SizedBox(width: 5),
-              ],
-              Text(
-                label,
-                maxLines: 1,
-                style: SiftText.labelMd.copyWith(
-                  color: SiftColors.text.withValues(alpha: subtle ? 0.85 : 0.9),
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
+          child: Text(
+            label,
+            maxLines: 1,
+            style: SiftText.labelMd.copyWith(
+              color: SiftColors.text.withValues(alpha: 0.9),
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
       ),

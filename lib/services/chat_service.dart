@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../api/backend.dart';
 import '../api/local_store.dart';
 import '../api/models.dart';
+import 'chat_formatting.dart';
 import 'connectivity_service.dart';
 import 'library_repository.dart';
 import 'memory_service.dart';
@@ -121,9 +122,42 @@ class ChatThread {
   /// Whether [messages] holds the full conversation.
   bool loaded;
 
+  /// Last assistant content, stripped of Markdown syntax.
   String get preview {
-    if (messages.isEmpty) return serverPreview?.replaceAll('\n', ' ') ?? 'No messages yet';
-    return messages.last.text.replaceAll('\n', ' ');
+    for (final m in messages.reversed) {
+      final clean = stripMarkdownForPreview(m.text);
+      if (clean.isNotEmpty) return clean;
+    }
+    final cleanPreview = stripMarkdownForPreview(serverPreview ?? '');
+    if (cleanPreview.isNotEmpty) return cleanPreview;
+    return 'No messages yet';
+  }
+
+  /// Concise 3–5 word display title based on the conversation topic rather
+  /// than the raw first user message.
+  String get displayTitle {
+    final firstUser = messages
+        .where((m) => m.role == ChatRole.user && m.text.trim().isNotEmpty)
+        .firstOrNull;
+    final firstAssistant = messages
+        .where((m) => m.role == ChatRole.assistant && m.text.trim().isNotEmpty)
+        .firstOrNull;
+    final reply = firstAssistant?.text ?? serverPreview;
+    return suggestChatTitle(
+      query: firstUser?.text ?? title,
+      reply: reply,
+      references: firstAssistant?.references ?? const [],
+    );
+  }
+
+  /// The primary save referenced in this conversation, for row thumbnails.
+  SiftItem? get primaryReference {
+    for (final m in messages.reversed) {
+      if (m.role == ChatRole.assistant && m.references.isNotEmpty) {
+        return m.references.first;
+      }
+    }
+    return null;
   }
 
   bool get hasContent => messages.isNotEmpty || serverId != null;
@@ -288,7 +322,9 @@ class ChatService extends ChangeNotifier {
     final clean = text.trim();
     if (t == null || clean.isEmpty || isReplying(threadId)) return;
 
-    if (t.messages.isEmpty && t.serverId == null) t.title = _titleFrom(clean);
+    if (t.messages.isEmpty && t.serverId == null) {
+      t.title = suggestChatTitle(query: clean);
+    }
     t.messages.add(ChatMessage(role: ChatRole.user, text: clean, at: DateTime.now()));
     await _ask(t, t.messages.length - 1, apiContext: apiContext);
   }
@@ -421,14 +457,6 @@ class ChatService extends ChangeNotifier {
   void discardIfEmpty(String threadId) {
     final t = byId(threadId);
     if (t != null && !t.hasContent) _threads.remove(t);
-  }
-
-  static String _titleFrom(String text) {
-    final oneLine = text.replaceAll(RegExp(r'\s+'), ' ');
-    if (oneLine.length <= 40) return oneLine;
-    final cut = oneLine.substring(0, 40);
-    final space = cut.lastIndexOf(' ');
-    return '${space > 20 ? cut.substring(0, space) : cut}…';
   }
 
   Future<void> _save() async {

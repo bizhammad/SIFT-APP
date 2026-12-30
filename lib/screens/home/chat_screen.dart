@@ -274,7 +274,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final me = ref.watch(meProvider).value;
 
     final userTurns = messages.where((m) => m.role == ChatRole.user).length;
-    final title = userTurns > 1 && thread != null ? thread.title : 'Ask Sift';
+    final title =
+        userTurns > 1 && thread != null ? thread.displayTitle : 'Ask Sift';
 
     final last = messages.isEmpty ? null : messages.last;
     final lastAssistant =
