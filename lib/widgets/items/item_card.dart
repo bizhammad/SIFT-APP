@@ -291,10 +291,10 @@ class ItemCard extends StatelessWidget {
                             ),
                         ],
                       ),
-                      if (item.author != null) ...[
+                      if (item.displayAuthor != null) ...[
                         const SizedBox(height: 2),
                         Text(
-                          item.author!,
+                          item.displayAuthor!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: SiftText.bodySm.copyWith(color: SiftColors.textSecondary),
@@ -398,10 +398,10 @@ class ItemListTile extends StatelessWidget {
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            if (item.author != null)
+                            if (item.displayAuthor != null)
                               Flexible(
                                 child: Text(
-                                  item.author!,
+                                  item.displayAuthor!,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: SiftText.labelMd.copyWith(color: SiftColors.textSecondary),

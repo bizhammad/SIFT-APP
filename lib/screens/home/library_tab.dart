@@ -66,6 +66,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     if (!mounted || action == null) return;
     try {
       switch (action) {
+        case ItemAction.share:
+          await shareItem(context, item);
         case ItemAction.move:
           final choice = await pickCategory(context, categories: categories, currentId: item.categoryId);
           if (choice == null || choice.id == item.categoryId) return;

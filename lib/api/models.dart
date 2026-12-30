@@ -371,6 +371,7 @@ class SiftItem {
     this.author,
     this.thumbnailUrl,
     this.mediaType,
+    this.durationSeconds,
     this.categoryId,
     this.isFavorite = false,
     this.summary,
@@ -399,6 +400,9 @@ class SiftItem {
 
   /// 'reel', 'short', 'video', 'post', 'article'. // verify
   final String? mediaType;
+
+  /// Optional media length in seconds (e.g. 45 -> "0:45").
+  final int? durationSeconds;
   final String? categoryId;
   final bool isFavorite;
   final String? summary;
@@ -422,6 +426,29 @@ class SiftItem {
 
   String get displayTitle =>
       (customTitle?.trim().isNotEmpty ?? false) ? customTitle!.trim() : title;
+
+  static final _numericIdRe = RegExp(r'^@?[0-9_\-.]+$');
+
+  /// Human-readable source author, hiding raw numeric platform IDs.
+  /// Returns null when absent or purely numeric so callers can fall back to
+  /// [platform.label].
+  String? get displayAuthor {
+    final raw = author?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    if (_numericIdRe.hasMatch(raw)) return null;
+    return raw;
+  }
+
+  /// Formatted media duration (e.g. "0:45", "3:12", "1:04:20"), or null.
+  String? get formattedDuration {
+    final total = durationSeconds;
+    if (total == null || total <= 0) return null;
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = (total % 60).toString().padLeft(2, '0');
+    if (h > 0) return '$h:${m.toString().padLeft(2, '0')}:$s';
+    return '$m:$s';
+  }
 
   /// Reels, shorts and TikToks are shown portrait (9:16) in grids.
   bool get isPortrait =>
@@ -453,6 +480,7 @@ class SiftItem {
         author: author,
         thumbnailUrl: thumbnailUrl,
         mediaType: mediaType,
+        durationSeconds: durationSeconds,
         categoryId: identical(categoryId, _keep) ? this.categoryId : categoryId as String?,
         isFavorite: isFavorite ?? this.isFavorite,
         summary: summary,
@@ -508,6 +536,8 @@ class SiftItem {
       author: j['author'] as String?,
       thumbnailUrl: j['thumbnail_url'] as String?,
       mediaType: j['media_type'] as String? ?? mediaTypeFor(j['kind'] as String?, url),
+      durationSeconds: (j['duration_seconds'] as num?)?.toInt() ??
+          (j['duration'] as num?)?.toInt(),
       categoryId: category != null
           ? '${category['id']}'
           : (j['category_id'] == null ? null : '${j['category_id']}'),
@@ -543,6 +573,7 @@ class SiftItem {
         'author': author,
         'thumbnail_url': thumbnailUrl,
         'media_type': mediaType,
+        if (durationSeconds != null) 'duration_seconds': durationSeconds,
         'category_id': categoryId,
         'is_favorite': isFavorite,
         'summary': summary,

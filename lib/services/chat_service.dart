@@ -20,6 +20,8 @@ class ChatMessage {
     this.references = const [],
     this.actions = const [],
     this.failed = false,
+    this.bookmarked = false,
+    this.feedback,
   });
 
   final ChatRole role;
@@ -35,7 +37,22 @@ class ChatMessage {
   /// A user message that couldn't be sent (tap to retry).
   final bool failed;
 
-  ChatMessage copyWith({String? text, bool? failed, List<SiftItem>? references, List<ChatAction>? actions}) =>
+  /// Locally bookmarked assistant answer.
+  final bool bookmarked;
+
+  /// Optional user feedback on an assistant answer: `'up'` or `'down'`.
+  final String? feedback;
+
+  static const _keep = Object();
+
+  ChatMessage copyWith({
+    String? text,
+    bool? failed,
+    List<SiftItem>? references,
+    List<ChatAction>? actions,
+    bool? bookmarked,
+    Object? feedback = _keep,
+  }) =>
       ChatMessage(
         role: role,
         text: text ?? this.text,
@@ -43,6 +60,8 @@ class ChatMessage {
         references: references ?? this.references,
         actions: actions ?? this.actions,
         failed: failed ?? this.failed,
+        bookmarked: bookmarked ?? this.bookmarked,
+        feedback: identical(feedback, _keep) ? this.feedback : feedback as String?,
       );
 
   Map<String, Object> toJson() => {
@@ -52,6 +71,8 @@ class ChatMessage {
         'refs': [for (final r in references) r.toJson()],
         'actions': [for (final a in actions) a.toJson()],
         if (failed) 'failed': true,
+        if (bookmarked) 'bookmarked': true,
+        'feedback': ?feedback,
       };
 
   static ChatMessage fromJson(Map<String, dynamic> j) => ChatMessage(
@@ -61,6 +82,8 @@ class ChatMessage {
         references: [for (final r in (j['refs'] as List?) ?? const []) SiftItem.fromJson((r as Map).cast())],
         actions: [for (final a in (j['actions'] as List?) ?? const []) ChatAction.fromJson((a as Map).cast())],
         failed: j['failed'] as bool? ?? false,
+        bookmarked: j['bookmarked'] as bool? ?? false,
+        feedback: j['feedback'] as String?,
       );
 
   static ChatMessage fromDto(ChatMessageDto m) => ChatMessage(
@@ -257,14 +280,17 @@ class ChatService extends ChangeNotifier {
 
   /// Sends [text] and adds the assistant's reply. Offline, the message is
   /// kept and marked failed so it can be retried.
-  Future<void> send(String threadId, String text) async {
+  ///
+  /// [apiContext] is appended only to the backend request (e.g. scope filter),
+  /// keeping the visible user message bubble clean.
+  Future<void> send(String threadId, String text, {String? apiContext}) async {
     final t = byId(threadId);
     final clean = text.trim();
     if (t == null || clean.isEmpty || isReplying(threadId)) return;
 
     if (t.messages.isEmpty && t.serverId == null) t.title = _titleFrom(clean);
     t.messages.add(ChatMessage(role: ChatRole.user, text: clean, at: DateTime.now()));
-    await _ask(t, t.messages.length - 1);
+    await _ask(t, t.messages.length - 1, apiContext: apiContext);
   }
 
   /// Sends a failed message again.
@@ -279,8 +305,44 @@ class ChatService extends ChangeNotifier {
     await _ask(t, index);
   }
 
-  Future<void> _ask(ChatThread t, int userIndex) async {
-    final text = t.messages[userIndex].text;
+  /// Regenerates an assistant reply by re-sending the preceding user prompt.
+  Future<void> regenerate(String threadId, int assistantIndex, {String? apiContext}) async {
+    final t = byId(threadId);
+    if (t == null || isReplying(threadId)) return;
+    if (assistantIndex <= 0 || assistantIndex >= t.messages.length) return;
+    if (t.messages[assistantIndex].role != ChatRole.assistant) return;
+    final userIndex = assistantIndex - 1;
+    if (t.messages[userIndex].role != ChatRole.user) return;
+    t.messages.removeRange(assistantIndex, t.messages.length);
+    await _ask(t, userIndex, apiContext: apiContext);
+  }
+
+  /// Toggles bookmark state on a message locally.
+  Future<void> toggleBookmark(String threadId, int index) async {
+    final t = byId(threadId);
+    if (t == null || index < 0 || index >= t.messages.length) return;
+    final m = t.messages[index];
+    t.messages[index] = m.copyWith(bookmarked: !m.bookmarked);
+    notifyListeners();
+    await _save();
+  }
+
+  /// Sets or clears `'up'` / `'down'` feedback on an assistant message.
+  Future<void> setFeedback(String threadId, int index, String value) async {
+    final t = byId(threadId);
+    if (t == null || index < 0 || index >= t.messages.length) return;
+    final m = t.messages[index];
+    final next = m.feedback == value ? null : value;
+    t.messages[index] = m.copyWith(feedback: next);
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> _ask(ChatThread t, int userIndex, {String? apiContext}) async {
+    final visibleText = t.messages[userIndex].text;
+    final query = (apiContext != null && apiContext.trim().isNotEmpty)
+        ? '$visibleText\n\n[$apiContext]'
+        : visibleText;
     t.updatedAt = DateTime.now();
     _replying.add(t.id);
     // empty assistant bubble = typing indicator
@@ -290,7 +352,7 @@ class ChatService extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final r = await Backend.api.chat(text, conversationId: t.serverId);
+      final r = await Backend.api.chat(query, conversationId: t.serverId);
       ConnectivityService.instance.reportOnline();
       t.serverId = r.conversationId;
       final reply = ChatMessage.fromDto(r.reply);

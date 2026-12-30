@@ -2,39 +2,51 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/models.dart';
 import '../../services/chat_service.dart';
 import '../../services/connectivity_service.dart';
+import '../../services/library_repository.dart';
 import '../../state/providers.dart';
+import '../../theme/sift_theme.dart';
 import '../../widgets/api_errors.dart';
-import '../../widgets/items/item_card.dart';
-import '../library/item_detail_screen.dart';
 import '../../widgets/avatar/sift_avatar.dart';
 import '../../widgets/avatar/unlock_celebration_sheet.dart';
-import '../../theme/sift_theme.dart';
+import '../../widgets/chat/chat_composer.dart';
+import '../../widgets/chat/chat_message_bubbles.dart';
 import '../../widgets/ios.dart';
 import '../../widgets/sift_ui.dart';
+import '../library/item_actions.dart';
+import '../library/item_detail_screen.dart';
 
 /// One Ask Sift conversation.
-class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, required this.threadId});
+class ChatScreen extends ConsumerStatefulWidget {
+  const ChatScreen({super.key, required this.threadId, this.initialPrompt});
 
   final String threadId;
 
-  static Future<void> open(BuildContext context, String threadId) => Navigator.of(
-    context,
-  ).push(CupertinoPageRoute<void>(builder: (_) => ChatScreen(threadId: threadId)));
+  /// Optional message sent automatically when the chat opens.
+  final String? initialPrompt;
 
-  static Future<void> openNew(BuildContext context) {
+  static Future<void> open(
+    BuildContext context,
+    String threadId, {
+    String? initialPrompt,
+  }) =>
+      Navigator.of(context).push(
+        CupertinoPageRoute<void>(
+          builder: (_) => ChatScreen(threadId: threadId, initialPrompt: initialPrompt),
+        ),
+      );
+
+  static Future<void> openNew(BuildContext context, {String? initialPrompt}) {
     Haptics.selection();
-    return open(context, ChatService.instance.create().id);
+    return open(context, ChatService.instance.create().id, initialPrompt: initialPrompt);
   }
 
   @override
-  State<ChatScreen> createState() => _ChatScreenState();
+  ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
 const _suggestions = [
@@ -43,12 +55,18 @@ const _suggestions = [
   'Remember that I prefer short answers',
 ];
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _focus = FocusNode();
   final _chats = ChatService.instance;
   final _unlocks = UnlockChecker(delay: const Duration(seconds: 3));
+  SiftPlatform? _scope;
+
+  /// Extra instruction sent to the backend only (keeps bubbles clean).
+  String? get _scopeContext => _scope == null
+      ? null
+      : 'Scope: only consider saves from ${_scope!.label}.';
 
   @override
   void initState() {
@@ -58,6 +76,17 @@ class _ChatScreenState extends State<ChatScreen> {
     _input.addListener(() => setState(() {}));
     // full history (older chats are listed before their messages are loaded)
     _chats.open(widget.threadId);
+    final prompt = widget.initialPrompt?.trim();
+    if (prompt != null && prompt.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (ConnectivityService.instance.offline) {
+          _input.text = prompt;
+        } else {
+          _send(prompt);
+        }
+      });
+    }
   }
 
   @override
@@ -92,9 +121,65 @@ class _ChatScreenState extends State<ChatScreen> {
     if (value.isEmpty || _chats.isReplying(widget.threadId)) return;
     Haptics.light();
     _input.clear();
-    _chats.send(widget.threadId, value);
+    _chats.send(widget.threadId, value, apiContext: _scopeContext);
     // a chat milestone may unlock an avatar
     _unlocks.trigger(context);
+  }
+
+  Future<void> _pickScope() async {
+    const allMarker = '__all__';
+    final chosen = await showCupertinoModalPopup<Object?>(
+      context: context,
+      builder: (context) => CupertinoActionSheet(
+        title: const Text('Search scope'),
+        message: const Text('Limit Ask Sift to saves from one platform'),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.of(context).pop(allMarker),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text('All saves'),
+                if (_scope == null) ...[
+                  const SizedBox(width: 8),
+                  const Icon(
+                    CupertinoIcons.checkmark_alt,
+                    size: 18,
+                    color: SiftColors.goldDeep,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          for (final p in SiftPlatform.values)
+            CupertinoActionSheetAction(
+              onPressed: () => Navigator.of(context).pop(p),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(p.label),
+                  if (_scope == p) ...[
+                    const SizedBox(width: 8),
+                    const Icon(
+                      CupertinoIcons.checkmark_alt,
+                      size: 18,
+                      color: SiftColors.goldDeep,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (!mounted || chosen == null) return;
+    Haptics.selection();
+    setState(() => _scope = chosen == allMarker ? null : chosen as SiftPlatform);
   }
 
   Future<void> _menu() async {
@@ -113,6 +198,70 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Future<void> _onMoreItem(SiftItem item, BuildContext buttonContext) async {
+    final categories = ref.read(categoriesProvider).value ?? const <Category>[];
+    final action = await showItemActions(context, item);
+    if (!mounted || action == null) return;
+    final repo = LibraryRepository.instance;
+    try {
+      switch (action) {
+        case ItemAction.share:
+          final box = buttonContext.mounted
+              ? buttonContext.findRenderObject() as RenderBox?
+              : null;
+          final origin =
+              box == null ? null : box.localToGlobal(Offset.zero) & box.size;
+          await shareItem(context, item, origin: origin);
+        case ItemAction.move:
+          final choice = await pickCategory(
+            context,
+            categories: categories,
+            currentId: item.categoryId,
+          );
+          if (choice == null || choice.id == item.categoryId) return;
+          await repo.moveTo(item.id, choice.id);
+          ref.read(categoriesProvider.notifier).refresh();
+          if (mounted) {
+            final name =
+                categories.where((c) => c.id == choice.id).firstOrNull?.name ??
+                    'Uncategorized';
+            showMessage(context, 'Moved to $name');
+          }
+        case ItemAction.favourite:
+          Haptics.light();
+          await repo.setFavorite(item.id, !item.isFavorite);
+        case ItemAction.open:
+          await openOriginal(context, item);
+        case ItemAction.delete:
+          await _deleteWithUndo(item);
+      }
+    } catch (e) {
+      if (mounted) showApiError(context, e);
+    }
+  }
+
+  Future<void> _deleteWithUndo(SiftItem item) async {
+    final notifier = ref.read(libraryProvider(ItemFilters.all).notifier);
+    notifier.hide(item.id);
+    Haptics.light();
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 4),
+        content: const Text('Removed from library'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => notifier.unhide(item.id),
+        ),
+      ),
+    );
+    final reason = await controller.closed;
+    if (reason != SnackBarClosedReason.action) {
+      await LibraryRepository.instance.delete(item.id);
+      notifier.unhide(item.id);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final thread = _chats.byId(widget.threadId);
@@ -121,6 +270,20 @@ class _ChatScreenState extends State<ChatScreen> {
     final offline = ConnectivityService.instance.offline;
     final canSend = _input.text.trim().isNotEmpty && !replying && !offline;
     final loadingHistory = messages.isEmpty && thread != null && !thread.loaded;
+    final categories = ref.watch(categoriesProvider).value ?? const <Category>[];
+    final me = ref.watch(meProvider).value;
+
+    final userTurns = messages.where((m) => m.role == ChatRole.user).length;
+    final title = userTurns > 1 && thread != null ? thread.title : 'Ask Sift';
+
+    final last = messages.isEmpty ? null : messages.last;
+    final lastAssistant =
+        last != null && last.role == ChatRole.assistant && !replying &&
+                last.text.trim().isNotEmpty
+            ? last
+            : null;
+    final followUps =
+        lastAssistant == null ? const <String>[] : buildFollowUpPrompts(lastAssistant);
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
@@ -129,8 +292,10 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Column(
           children: [
             _ChatBar(
-              title: thread == null || !thread.hasContent ? 'New chat' : thread.title,
+              title: title,
               onMenu: thread == null || !thread.hasContent ? null : _menu,
+              avatarId: me?.avatarId ?? 'fox',
+              initial: me?.initial,
             ),
             Expanded(
               child: loadingHistory
@@ -141,37 +306,65 @@ class _ChatScreenState extends State<ChatScreen> {
                               child: Text(
                                 "This chat isn't on this device yet. Connect to load it.",
                                 textAlign: TextAlign.center,
-                                style: SiftText.bodyMd.copyWith(color: SiftColors.textSecondary),
+                                style: SiftText.bodyMd
+                                    .copyWith(color: SiftColors.textSecondary),
                               ),
                             )
                           : const CupertinoActivityIndicator(),
                     )
                   : messages.isEmpty
-                  ? _Intro(onPick: _send)
-                  : ListView.builder(
-                      controller: _scroll,
-                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                      itemCount: messages.length,
-                      itemBuilder: (context, i) {
-                        final m = messages[i];
-                        final typing = replying && i == messages.length - 1 && m.text.isEmpty;
-                        return m.role == ChatRole.user
-                            ? _UserBubble(
+                      ? _Intro(onPick: _send)
+                      : ListView.builder(
+                          controller: _scroll,
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                          itemCount: messages.length,
+                          itemBuilder: (context, i) {
+                            final m = messages[i];
+                            final typing =
+                                replying && i == messages.length - 1 && m.text.isEmpty;
+                            if (m.role == ChatRole.user) {
+                              return ChatUserBubble(
                                 text: m.text,
                                 failed: m.failed,
                                 onRetry: () => _chats.retry(widget.threadId, i),
-                              )
-                            : _AssistantBubble(message: m, typing: typing);
-                      },
-                    ),
+                              );
+                            }
+                            final canRegenerate =
+                                !replying && i == messages.length - 1 && !offline;
+                            return ChatAssistantBubble(
+                              message: m,
+                              categories: categories,
+                              typing: typing,
+                              canRegenerate: canRegenerate,
+                              onToggleBookmark: () =>
+                                  _chats.toggleBookmark(widget.threadId, i),
+                              onFeedback: (v) =>
+                                  _chats.setFeedback(widget.threadId, i, v),
+                              onRegenerate: () => _chats.regenerate(
+                                widget.threadId,
+                                i,
+                                apiContext: _scopeContext,
+                              ),
+                              onOpenSummary: (item) =>
+                                  ItemDetailScreen.open(context, item),
+                              onOpenSource: (item) => openOriginal(context, item),
+                              onMoreItem: _onMoreItem,
+                            );
+                          },
+                        ),
             ),
             if (offline)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 6, 24, 0),
                 child: Row(
                   children: [
-                    const Icon(CupertinoIcons.wifi_slash, size: 14, color: SiftColors.textSecondary),
+                    const Icon(
+                      CupertinoIcons.wifi_slash,
+                      size: 14,
+                      color: SiftColors.textSecondary,
+                    ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -182,7 +375,16 @@ class _ChatScreenState extends State<ChatScreen> {
                   ],
                 ),
               ),
-            _Composer(controller: _input, focus: _focus, canSend: canSend, onSend: _send),
+            ChatComposer(
+              controller: _input,
+              focus: _focus,
+              canSend: canSend,
+              onSend: _send,
+              followUps: followUps,
+              onPickFollowUp: (prompt) => _send(prompt),
+              scopePlatform: _scope,
+              onPickScope: _pickScope,
+            ),
           ],
         ),
       ),
@@ -190,11 +392,19 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 
-/// Frosted iOS-style top bar: back, centered title, more.
+/// Frosted iOS-style top bar: concise back, centered title, profile + more.
 class _ChatBar extends StatelessWidget {
-  const _ChatBar({required this.title, required this.onMenu});
+  const _ChatBar({
+    required this.title,
+    required this.onMenu,
+    required this.avatarId,
+    required this.initial,
+  });
+
   final String title;
   final VoidCallback? onMenu;
+  final String avatarId;
+  final String? initial;
 
   @override
   Widget build(BuildContext context) {
@@ -204,7 +414,9 @@ class _ChatBar extends StatelessWidget {
         child: Container(
           decoration: const BoxDecoration(
             color: Color(0xCCF6EEE0),
-            border: Border(bottom: BorderSide(color: SiftColors.hairline, width: 0.5)),
+            border: Border(
+              bottom: BorderSide(color: SiftColors.hairline, width: 0.5),
+            ),
           ),
           child: SafeArea(
             bottom: false,
@@ -216,11 +428,19 @@ class _ChatBar extends StatelessWidget {
                     padding: const EdgeInsets.only(left: 8, right: 4),
                     onPressed: () => Navigator.of(context).maybePop(),
                     child: const Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(CupertinoIcons.chevron_back, color: SiftColors.goldDeep),
+                        Icon(
+                          CupertinoIcons.chevron_back,
+                          color: SiftColors.goldDeep,
+                          size: 22,
+                        ),
                         Text(
-                          'Ask Sift',
-                          style: TextStyle(color: SiftColors.goldDeep, fontSize: 17),
+                          'Back',
+                          style: TextStyle(
+                            color: SiftColors.goldDeep,
+                            fontSize: 17,
+                          ),
                         ),
                       ],
                     ),
@@ -236,21 +456,25 @@ class _ChatBar extends StatelessWidget {
                   ),
                   SizedBox(
                     width: 96,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: onMenu == null
-                          ? null
-                          : Tooltip(
-                              message: 'Chat options',
-                              child: CupertinoButton(
-                                padding: const EdgeInsets.symmetric(horizontal: 12),
-                                onPressed: onMenu,
-                                child: const Icon(
-                                  CupertinoIcons.ellipsis_circle,
-                                  color: SiftColors.goldDeep,
-                                ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        SiftAvatar(id: avatarId, size: 26, initial: initial),
+                        if (onMenu == null)
+                          const SizedBox(width: 4)
+                        else
+                          Tooltip(
+                            message: 'Chat options',
+                            child: CupertinoButton(
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              onPressed: onMenu,
+                              child: const Icon(
+                                CupertinoIcons.ellipsis_circle,
+                                color: SiftColors.goldDeep,
                               ),
                             ),
+                          ),
+                      ],
                     ),
                   ),
                 ],
@@ -292,12 +516,17 @@ class _Intro extends StatelessWidget {
             child: PressScale(
               child: Material(
                 color: const Color(0x99FFFFFF),
-                shape: const StadiumBorder(side: BorderSide(color: SiftColors.glassStroke)),
+                shape: const StadiumBorder(
+                  side: BorderSide(color: SiftColors.glassStroke),
+                ),
                 child: InkWell(
                   customBorder: const StadiumBorder(),
                   onTap: () => onPick(s),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 14,
+                    ),
                     child: Row(
                       children: [
                         Expanded(child: Text(s, style: SiftText.bodyMd)),
@@ -314,323 +543,6 @@ class _Intro extends StatelessWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _UserBubble extends ConsumerWidget {
-  const _UserBubble({required this.text, this.failed = false, this.onRetry});
-  final String text;
-  final bool failed;
-  final VoidCallback? onRetry;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final me = ref.watch(meProvider).value;
-    final bubble = Container(
-              margin: EdgeInsets.only(left: 48, bottom: failed ? 4 : 12),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: SiftColors.surfaceCream,
-                border: Border.all(color: SiftColors.hairline),
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(SiftRadii.bubble),
-                  topRight: Radius.circular(SiftRadii.bubble),
-                  bottomLeft: Radius.circular(SiftRadii.bubble),
-                  bottomRight: Radius.circular(4),
-                ),
-              ),
-              child: failed ? Text(text, style: SiftText.bodyLg) : SelectableText(text, style: SiftText.bodyLg),
-            );
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              failed ? GestureDetector(onTap: onRetry, child: bubble) : bubble,
-              if (failed)
-                GestureDetector(
-                  onTap: onRetry,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(CupertinoIcons.exclamationmark_circle, size: 14, color: SiftColors.error),
-                        const SizedBox(width: 4),
-                        Text('Not sent. Tap to retry',
-                            style: SiftText.labelMd.copyWith(color: SiftColors.error)),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: SiftAvatar(id: me?.avatarId ?? 'fox', size: 28, initial: me?.initial),
-        ),
-      ],
-    );
-  }
-}
-
-class _AssistantBubble extends StatelessWidget {
-  const _AssistantBubble({required this.message, required this.typing});
-  final ChatMessage message;
-  final bool typing;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = message.text;
-    final bubble = Padding(
-      padding: const EdgeInsets.only(right: 32, bottom: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 30,
-            height: 30,
-            margin: const EdgeInsets.only(top: 2, right: 10),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: SiftColors.surfaceCream,
-              border: Border.all(color: SiftColors.glassStroke),
-            ),
-            alignment: Alignment.center,
-            child: const SparkleMark(size: 16),
-          ),
-          Flexible(
-            child: GlassPanel(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              radius: const BorderRadius.only(
-                topLeft: Radius.circular(SiftRadii.bubble),
-                topRight: Radius.circular(SiftRadii.bubble),
-                bottomRight: Radius.circular(SiftRadii.bubble),
-                bottomLeft: Radius.circular(4),
-              ),
-              child: typing ? const _TypingDots() : SelectableText(text, style: SiftText.bodyLg),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (typing || (message.actions.isEmpty && message.references.isEmpty)) return bubble;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        bubble,
-        if (message.actions.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(left: 40, bottom: 10, right: 16),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [for (final a in message.actions) _ActionChip(action: a)],
-            ),
-          ),
-        if (message.references.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: SizedBox(
-              height: 214,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.only(left: 40, right: 8),
-                clipBehavior: Clip.none,
-                itemCount: message.references.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 10),
-                itemBuilder: (context, i) {
-                  final item = message.references[i];
-                  return SizedBox(
-                    width: 180,
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: ItemCard(
-                        item: item,
-                        forcePortrait: false,
-                        onTap: () => ItemDetailScreen.open(context, item),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _ActionChip extends StatelessWidget {
-  const _ActionChip({required this.action});
-  final ChatAction action;
-
-  @override
-  Widget build(BuildContext context) {
-    final icon = switch (action.type) {
-      'note_added' => CupertinoIcons.pencil,
-      'memory_saved' => CupertinoIcons.lightbulb,
-      'memory_forgotten' => CupertinoIcons.trash,
-      _ => CupertinoIcons.folder,
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: ShapeDecoration(
-        shape: const StadiumBorder(),
-        color: SiftColors.goldHighlight.withValues(alpha: 0.7),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: SiftColors.goldDeep),
-          const SizedBox(width: 5),
-          Flexible(
-            child: Text(
-              action.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: SiftText.labelMd.copyWith(color: SiftColors.onPrimaryContainer),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TypingDots extends StatefulWidget {
-  const _TypingDots();
-
-  @override
-  State<_TypingDots> createState() => _TypingDotsState();
-}
-
-class _TypingDotsState extends State<_TypingDots> with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
-    ..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: 'Sift is typing',
-      child: SizedBox(
-        height: 22,
-        child: AnimatedBuilder(
-          animation: _c,
-          builder: (context, _) => Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < 3; i++)
-                Container(
-                  width: 7,
-                  height: 7,
-                  margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: SiftColors.goldDeep.withValues(
-                      alpha: 0.3 + 0.7 * (1 - ((_c.value * 3 - i) % 3 / 3)).clamp(0, 1),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Composer extends StatelessWidget {
-  const _Composer({
-    required this.controller,
-    required this.focus,
-    required this.canSend,
-    required this.onSend,
-  });
-
-  final TextEditingController controller;
-  final FocusNode focus;
-  final bool canSend;
-  final VoidCallback onSend;
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-        child: GlassPanel(
-          padding: const EdgeInsets.fromLTRB(18, 4, 6, 4),
-          radius: const BorderRadius.all(Radius.circular(26)),
-          fill: const Color(0xCCFFFFFF),
-          shadow: SiftShadows.floating,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: controller,
-                  focusNode: focus,
-                  minLines: 1,
-                  maxLines: 5,
-                  textCapitalization: TextCapitalization.sentences,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => onSend(),
-                  style: SiftText.bodyLg,
-                  decoration: InputDecoration(
-                    hintText: 'Ask Sift…',
-                    filled: false,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    hintStyle: SiftText.bodyLg.copyWith(color: SiftColors.textSecondary),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Tooltip(
-                  message: 'Send',
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 150),
-                    opacity: canSend ? 1 : 0.4,
-                    child: GestureDetector(
-                      onTap: canSend ? onSend : null,
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: canSend ? SiftGradients.gold : null,
-                          color: canSend ? null : SiftColors.hairline,
-                        ),
-                        child: const Icon(
-                          CupertinoIcons.arrow_up,
-                          size: 18,
-                          color: SiftColors.text,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

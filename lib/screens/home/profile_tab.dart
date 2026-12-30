@@ -125,17 +125,6 @@ class ProfileTab extends ConsumerWidget {
                   );
                 },
               ),
-              _SegmentRow<ThemeMode>(
-                icon: CupertinoIcons.circle_lefthalf_fill,
-                title: 'Theme',
-                value: settings.themeMode,
-                options: const {
-                  ThemeMode.system: 'System',
-                  ThemeMode.light: 'Light',
-                  ThemeMode.dark: 'Dark',
-                },
-                onChanged: ref.read(appSettingsProvider.notifier).setThemeMode,
-              ),
               _SegmentRow<LibraryView>(
                 icon: CupertinoIcons.rectangle_grid_1x2,
                 title: 'Library view',

@@ -16,11 +16,11 @@ import '../theme/sift_theme.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/ios.dart';
 import '../widgets/sift_ui.dart';
-import 'home/ask_tab.dart';
 import 'home/home_tab.dart';
 import 'home/library_tab.dart';
 import 'home/notifications_screen.dart';
 import 'home/profile_tab.dart';
+import 'library/save_link_sheet.dart';
 import 'welcome_screen.dart';
 
 /// Signed-in shell: four tabs under the floating frosted nav.
@@ -68,13 +68,13 @@ final _navItems = [
   SiftNavItem(
     icon: CupertinoIcons.bell,
     activeIcon: CupertinoIcons.bell_fill,
-    label: 'Notifications',
+    label: 'Alerts',
     badge: NotificationService.instance.unread,
   ),
   const SiftNavItem(
     icon: CupertinoIcons.person,
     activeIcon: CupertinoIcons.person_fill,
-    label: 'Profile',
+    label: 'You',
   ),
 ];
 
@@ -148,7 +148,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   HomeTab(onOpenTab: _select),
                   const LibraryTab(),
-                  const AskTab(),
                   const NotificationsScreen(asTab: true),
                   const ProfileTab(),
                 ],
@@ -161,6 +160,12 @@ class _HomeScreenState extends State<HomeScreen> {
           items: _navItems,
           index: _tab,
           onSelect: _select,
+          centerLabel: 'Quick save',
+          centerIcon: CupertinoIcons.plus,
+          onCenterTap: () {
+            Haptics.selection();
+            showSaveLinkSheet(context);
+          },
         ),
       ),
     );

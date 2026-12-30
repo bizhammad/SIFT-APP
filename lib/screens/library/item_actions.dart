@@ -1,10 +1,27 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../api/models.dart';
 import '../../theme/sift_theme.dart';
 import '../../widgets/ios.dart';
+
+/// Opens the native share sheet for a saved item's link.
+Future<void> shareItem(BuildContext context, SiftItem item, {Rect? origin}) async {
+  final box = origin ?? (context.findRenderObject() as RenderBox?)?.let((b) => b.localToGlobal(Offset.zero) & b.size);
+  await SharePlus.instance.share(
+    ShareParams(
+      uri: Uri.tryParse(item.url),
+      subject: item.displayTitle,
+      sharePositionOrigin: box,
+    ),
+  );
+}
+
+extension _Let<T> on T {
+  R let<R>(R Function(T value) fn) => fn(this);
+}
 
 /// Opens the post in its own app (Instagram, YouTube…) or the browser.
 /// SIFT never plays videos itself.
@@ -60,9 +77,9 @@ Future<CategoryChoice?> pickCategory(
   );
 }
 
-enum ItemAction { move, favourite, open, delete }
+enum ItemAction { share, move, favourite, open, delete }
 
-/// Long-press menu for a card.
+/// Long-press / overflow menu for a card.
 Future<ItemAction?> showItemActions(BuildContext context, SiftItem item) {
   Haptics.medium();
   return showCupertinoModalPopup<ItemAction>(
@@ -70,6 +87,10 @@ Future<ItemAction?> showItemActions(BuildContext context, SiftItem item) {
     builder: (context) => CupertinoActionSheet(
       title: Text(item.displayTitle, maxLines: 2, overflow: TextOverflow.ellipsis),
       actions: [
+        CupertinoActionSheetAction(
+          onPressed: () => Navigator.of(context).pop(ItemAction.share),
+          child: const Text('Share'),
+        ),
         CupertinoActionSheetAction(
           onPressed: () => Navigator.of(context).pop(ItemAction.move),
           child: const Text('Move to category'),

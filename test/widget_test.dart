@@ -151,7 +151,7 @@ void main() {
   }
 
   Future<void> signOut(WidgetTester tester) async {
-    await openTab(tester, 'nav-Profile');
+    await openTab(tester, 'nav-You');
     await tester.scrollUntilVisible(
       find.text('Sign out'),
       300,
@@ -276,8 +276,8 @@ void main() {
     await passSplash(tester);
     await createAccount(tester);
 
-    await tester.tap(find.byTooltip('Notifications'));
-    await pumpFor(tester, 800);
+    await openTab(tester, 'nav-Alerts');
+    await pumpFor(tester, 400);
     expect(find.text('Welcome to Sift'), findsOneWidget);
     expect(find.text('3 unread'), findsOneWidget);
     await tester.tap(find.text('Mark all as read'));
@@ -298,7 +298,8 @@ void main() {
     await passSplash(tester);
     await createAccount(tester);
 
-    await openTab(tester, 'nav-ask');
+    await tester.tap(find.text('Chats'));
+    await pumpFor(tester, 500);
     expect(find.text('No chats yet'), findsOneWidget);
     await tester.tap(find.text('New chat').last);
     await pumpFor(tester, 700);

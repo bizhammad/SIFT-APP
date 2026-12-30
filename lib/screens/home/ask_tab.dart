@@ -12,19 +12,33 @@ import 'memory_screen.dart';
 
 /// Ask Sift home: start a new chat or pick up a recent one.
 class AskTab extends StatelessWidget {
-  const AskTab({super.key});
+  const AskTab({super.key, this.previousPageTitle});
+
+  /// When pushed from another screen (e.g. Home), shows a back button.
+  final String? previousPageTitle;
+
+  static Future<void> open(BuildContext context, {String previous = 'Home'}) {
+    Haptics.selection();
+    return Navigator.of(context).push(
+      CupertinoPageRoute<void>(
+        builder: (_) => AskTab(previousPageTitle: previous),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final chats = ChatService.instance;
-    return ListenableBuilder(
+    final page = ListenableBuilder(
       listenable: Listenable.merge([chats, MemoryService.instance]),
       builder: (context, _) {
         final memories = MemoryService.instance.items.length;
         final recent = chats.recent;
         return LargeTitlePage(
           title: 'Ask Sift',
-          bottomPadding: SiftSpace.navClearance + SiftSpace.lg,
+          previousPageTitle: previousPageTitle,
+          bottomPadding:
+              previousPageTitle == null ? SiftSpace.navClearance + SiftSpace.lg : SiftSpace.xl,
           trailing: Tooltip(
             message: 'New chat',
             child: CupertinoButton(
@@ -169,6 +183,8 @@ class AskTab extends StatelessWidget {
         );
       },
     );
+    if (previousPageTitle == null) return page;
+    return Scaffold(body: SiftBackdrop(child: page));
   }
 }
 

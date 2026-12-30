@@ -48,6 +48,14 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
   ItemNotifier get _notifier => ref.read(itemProvider(_id).notifier);
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(appSettingsProvider.notifier).markRead(_id);
+    });
+  }
+
+  @override
   void dispose() {
     _poll?.cancel();
     super.dispose();

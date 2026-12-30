@@ -360,13 +360,32 @@ class ItemNotifier extends AsyncNotifier<SiftItem> {
 enum LibraryView { grid, list }
 
 class AppSettings {
-  const AppSettings({this.themeMode = ThemeMode.system, this.libraryView = LibraryView.grid});
+  const AppSettings({
+    this.themeMode = ThemeMode.system,
+    this.libraryView = LibraryView.grid,
+    this.onboardingDismissed = false,
+    this.shareHelpOpened = false,
+    this.readItemIds = const {},
+  });
   final ThemeMode themeMode;
   final LibraryView libraryView;
+  final bool onboardingDismissed;
+  final bool shareHelpOpened;
+  final Set<String> readItemIds;
 
-  AppSettings copyWith({ThemeMode? themeMode, LibraryView? libraryView}) => AppSettings(
+  AppSettings copyWith({
+    ThemeMode? themeMode,
+    LibraryView? libraryView,
+    bool? onboardingDismissed,
+    bool? shareHelpOpened,
+    Set<String>? readItemIds,
+  }) =>
+      AppSettings(
         themeMode: themeMode ?? this.themeMode,
         libraryView: libraryView ?? this.libraryView,
+        onboardingDismissed: onboardingDismissed ?? this.onboardingDismissed,
+        shareHelpOpened: shareHelpOpened ?? this.shareHelpOpened,
+        readItemIds: readItemIds ?? this.readItemIds,
       );
 }
 
@@ -385,15 +404,23 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   Future<void> _load() async {
     final j = await ref.read(cacheProvider).read(_key);
     if (j is! Map) return;
+    final read = (j['read_item_ids'] as List?)?.whereType<String>().toSet() ?? const <String>{};
     state = AppSettings(
       themeMode: ThemeMode.values.asNameMap()[j['theme']] ?? ThemeMode.system,
       libraryView: LibraryView.values.asNameMap()[j['library_view']] ?? LibraryView.grid,
+      onboardingDismissed: j['onboarding_dismissed'] as bool? ?? false,
+      shareHelpOpened: j['share_help_opened'] as bool? ?? false,
+      readItemIds: read,
     );
   }
 
-  void _save() => ref
-      .read(cacheProvider)
-      .write(_key, {'theme': state.themeMode.name, 'library_view': state.libraryView.name});
+  void _save() => ref.read(cacheProvider).write(_key, {
+        'theme': state.themeMode.name,
+        'library_view': state.libraryView.name,
+        'onboarding_dismissed': state.onboardingDismissed,
+        'share_help_opened': state.shareHelpOpened,
+        'read_item_ids': state.readItemIds.toList(),
+      });
 
   void setThemeMode(ThemeMode m) {
     state = state.copyWith(themeMode: m);
@@ -402,6 +429,24 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
 
   void setLibraryView(LibraryView v) {
     state = state.copyWith(libraryView: v);
+    _save();
+  }
+
+  void dismissOnboarding() {
+    if (state.onboardingDismissed) return;
+    state = state.copyWith(onboardingDismissed: true);
+    _save();
+  }
+
+  void markShareHelpOpened() {
+    if (state.shareHelpOpened) return;
+    state = state.copyWith(shareHelpOpened: true);
+    _save();
+  }
+
+  void markRead(String itemId) {
+    if (state.readItemIds.contains(itemId)) return;
+    state = state.copyWith(readItemIds: {...state.readItemIds, itemId});
     _save();
   }
 }

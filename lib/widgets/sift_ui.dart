@@ -375,7 +375,9 @@ class SiftBottomNav extends StatelessWidget {
     required this.items,
     required this.index,
     required this.onSelect,
-    this.centerLabel = 'Ask Sift',
+    this.centerLabel = 'Quick save',
+    this.centerIcon,
+    this.onCenterTap,
   });
 
   final List<SiftNavItem> items;
@@ -383,17 +385,25 @@ class SiftBottomNav extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final String centerLabel;
 
-  static const barHeight = 64.0;
-  static const centerSize = 66.0;
+  /// Optional custom center icon (defaults to a gold [SparkleMark]).
+  final IconData? centerIcon;
+
+  /// When provided, tapping the center button triggers this action instead of
+  /// switching to a middle tab, and [items] map directly to indices `0..n-1`.
+  final VoidCallback? onCenterTap;
+
+  static const barHeight = 68.0;
+  static const centerSize = 62.0;
 
   /// How far the center button rises above the bar.
-  static const lift = 20.0;
+  static const lift = 18.0;
 
   @override
   Widget build(BuildContext context) {
     final mid = items.length ~/ 2;
+    final hasCenterTab = onCenterTap == null;
     Widget slot(int itemIndex) {
-      final tab = itemIndex < mid ? itemIndex : itemIndex + 1;
+      final tab = !hasCenterTab || itemIndex < mid ? itemIndex : itemIndex + 1;
       return Expanded(
         child: _NavSlot(
           item: items[itemIndex],
@@ -404,7 +414,7 @@ class SiftBottomNav extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: SafeArea(
         top: false,
         child: SizedBox(
@@ -419,14 +429,14 @@ class SiftBottomNav extends StatelessWidget {
                 bottom: 0,
                 height: barHeight,
                 child: GlassPanel(
-                  padding: EdgeInsets.zero,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
                   radius: const BorderRadius.all(Radius.circular(SiftRadii.pill)),
                   shadow: SiftShadows.floating,
-                  fill: const Color(0xB3FFFFFF),
+                  fill: const Color(0xCCFFFFFF),
                   child: Row(
                     children: [
                       for (var i = 0; i < mid; i++) slot(i),
-                      const SizedBox(width: centerSize + 12),
+                      const SizedBox(width: centerSize + 10),
                       for (var i = mid; i < items.length; i++) slot(i),
                     ],
                   ),
@@ -436,8 +446,9 @@ class SiftBottomNav extends StatelessWidget {
                 top: 0,
                 child: _CenterAction(
                   label: centerLabel,
-                  active: index == mid,
-                  onTap: () => onSelect(mid),
+                  icon: centerIcon,
+                  active: hasCenterTab && index == mid,
+                  onTap: onCenterTap ?? () => onSelect(mid),
                 ),
               ),
             ],
@@ -456,10 +467,11 @@ class _NavSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final color = active ? SiftColors.text : SiftColors.textSecondary;
     final icon = Icon(
       active ? item.activeIcon : item.icon,
-      size: 25,
-      color: active ? SiftColors.text : SiftColors.textSecondary,
+      size: 23,
+      color: color,
     );
     return Semantics(
       key: ValueKey('nav-${item.label}'),
@@ -468,80 +480,104 @@ class _NavSlot extends StatelessWidget {
       label: item.label,
       child: InkResponse(
         onTap: onTap,
-        radius: 28,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // fixed box so every icon sits on the same line
-            SizedBox(
-              width: 30,
-              height: 28,
-              child: Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.center,
-                children: [
-                  icon,
-                  if (item.badge != null)
-                    Positioned(
-                      right: -6,
-                      top: -4,
-                      child: ValueListenableBuilder<int>(
-                        valueListenable: item.badge!,
-                        builder: (context, n, _) => n == 0
-                            ? const SizedBox.shrink()
-                            : Container(
-                                constraints: const BoxConstraints(minWidth: 16),
-                                height: 16,
-                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                                alignment: Alignment.center,
-                                decoration: const ShapeDecoration(
-                                  shape: StadiumBorder(
-                                    side: BorderSide(color: Colors.white, width: 1.5),
+        radius: 30,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              // Generous box + outer Positioned badge so "9+" never clips the bell icon
+              SizedBox(
+                width: 44,
+                height: 28,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.center,
+                  children: [
+                    icon,
+                    if (item.badge != null)
+                      Positioned(
+                        right: 0,
+                        top: -2,
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: item.badge!,
+                          builder: (context, n, _) => n == 0
+                              ? const SizedBox.shrink()
+                              : Container(
+                                  constraints: const BoxConstraints(minWidth: 18),
+                                  height: 17,
+                                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                                  alignment: Alignment.center,
+                                  decoration: const ShapeDecoration(
+                                    shape: StadiumBorder(
+                                      side: BorderSide(color: Colors.white, width: 1.5),
+                                    ),
+                                    color: SiftColors.goldDeep,
                                   ),
-                                  color: SiftColors.goldDeep,
-                                ),
-                                child: Text(
-                                  n > 9 ? '9+' : '$n',
-                                  style: SiftText.labelSm.copyWith(
-                                    fontSize: 9,
-                                    color: Colors.white,
+                                  child: Text(
+                                    n > 9 ? '9+' : '$n',
+                                    style: SiftText.labelSm.copyWith(
+                                      fontSize: 9.5,
+                                      height: 1,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
                                   ),
                                 ),
-                              ),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              width: active ? 5 : 0,
-              height: 5,
-              decoration: const BoxDecoration(
-                gradient: SiftGradients.gold,
-                shape: BoxShape.circle,
+              const SizedBox(height: 2),
+              Text(
+                item.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: SiftText.labelSm.copyWith(
+                  fontSize: 10.5,
+                  height: 1.15,
+                  letterSpacing: 0.1,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  color: active ? SiftColors.text : SiftColors.textSecondary,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 3),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                width: active ? 12 : 0,
+                height: 2.5,
+                decoration: BoxDecoration(
+                  gradient: SiftGradients.gold,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Big espresso circle with the gold sparkle, raised above the bar.
+/// Big espresso circle raised above the bar for the primary action.
 class _CenterAction extends StatelessWidget {
-  const _CenterAction({required this.label, required this.active, required this.onTap});
+  const _CenterAction({
+    required this.label,
+    required this.active,
+    required this.onTap,
+    this.icon,
+  });
   final String label;
   final bool active;
   final VoidCallback onTap;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
     const size = SiftBottomNav.centerSize;
     return Semantics(
-      key: const ValueKey('nav-ask'),
+      key: const ValueKey('nav-center-action'),
       button: true,
       selected: active,
       label: label,
@@ -557,7 +593,6 @@ class _CenterAction extends StatelessWidget {
               padding: const EdgeInsets.all(3),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                // gold ring when Ask Sift is open, cream ring otherwise
                 gradient: active ? SiftGradients.gold : null,
                 color: active ? null : SiftColors.canvas,
                 boxShadow: [
@@ -583,7 +618,12 @@ class _CenterAction extends StatelessWidget {
                     colors: [Color(0xFF3A2E24), SiftColors.text],
                   ),
                 ),
-                child: const SparkleMark(size: 28),
+                child: icon == null
+                    ? const SparkleMark(size: 28)
+                    : ShaderMask(
+                        shaderCallback: (bounds) => SiftGradients.gold.createShader(bounds),
+                        child: Icon(icon, size: 28, color: Colors.white),
+                      ),
               ),
             ),
           ),

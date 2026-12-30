@@ -4,16 +4,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/models.dart';
 import '../../services/auth_service.dart';
+import '../../services/library_repository.dart';
 import '../../services/notification_service.dart';
 import '../../state/providers.dart';
 import '../../theme/sift_theme.dart';
+import '../../widgets/api_errors.dart';
 import '../../widgets/avatar/sift_avatar.dart';
+import '../../widgets/home/ask_prompt_bar.dart';
+import '../../widgets/home/home_utilities.dart';
+import '../../widgets/home/onboarding_digest_card.dart';
+import '../../widgets/home/recent_saves_section.dart';
 import '../../widgets/ios.dart';
-import '../../widgets/items/item_card.dart';
 import '../../widgets/sift_ui.dart';
+import '../library/item_actions.dart';
 import '../library/item_detail_screen.dart';
 import '../library/save_link_sheet.dart';
 import '../library/search_screen.dart';
+import 'ask_tab.dart';
 import 'chat_screen.dart';
 import 'notifications_screen.dart';
 import 'personalization_screen.dart';
@@ -22,47 +29,139 @@ class HomeTab extends ConsumerWidget {
   const HomeTab({super.key, required this.onOpenTab});
 
   /// Switches the shell to another tab
-  /// (0 home, 1 library, 2 ask, 3 notifications, 4 profile).
+  /// (0 home, 1 library, 2 alerts, 3 you/profile).
   final ValueChanged<int> onOpenTab;
+
+  Future<void> _onMoreItem(
+    BuildContext context,
+    WidgetRef ref,
+    SiftItem item,
+    List<Category> categories,
+    BuildContext buttonContext,
+  ) async {
+    final action = await showItemActions(context, item);
+    if (!context.mounted || action == null) return;
+    final repo = LibraryRepository.instance;
+    try {
+      switch (action) {
+        case ItemAction.share:
+          final box = buttonContext.findRenderObject() as RenderBox?;
+          final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
+          await shareItem(context, item, origin: origin);
+        case ItemAction.move:
+          final choice = await pickCategory(
+            context,
+            categories: categories,
+            currentId: item.categoryId,
+          );
+          if (choice == null || choice.id == item.categoryId) return;
+          await repo.moveTo(item.id, choice.id);
+          ref.read(categoriesProvider.notifier).refresh();
+          if (context.mounted) {
+            final name = categories.where((c) => c.id == choice.id).firstOrNull?.name ??
+                'Uncategorized';
+            showMessage(context, 'Moved to $name');
+          }
+        case ItemAction.favourite:
+          Haptics.light();
+          await repo.setFavorite(item.id, !item.isFavorite);
+        case ItemAction.open:
+          await openOriginal(context, item);
+        case ItemAction.delete:
+          await _deleteWithUndo(context, ref, item);
+      }
+    } catch (e) {
+      if (context.mounted) showApiError(context, e);
+    }
+  }
+
+  Future<void> _deleteWithUndo(
+    BuildContext context,
+    WidgetRef ref,
+    SiftItem item,
+  ) async {
+    final notifier = ref.read(libraryProvider(ItemFilters.all).notifier);
+    notifier.hide(item.id);
+    Haptics.light();
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    final controller = messenger.showSnackBar(SnackBar(
+      duration: const Duration(seconds: 4),
+      content: const Text('Removed from library'),
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => notifier.unhide(item.id),
+      ),
+    ));
+    final reason = await controller.closed;
+    if (reason != SnackBarClosedReason.action) {
+      await LibraryRepository.instance.delete(item.id);
+      notifier.unhide(item.id);
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final me = ref.watch(meProvider).value;
     final name = me?.firstName ?? AuthService.instance.currentUser?.displayName ?? 'there';
-    final recent =
-        ref.watch(libraryProvider(ItemFilters.all)).value?.visible.take(8).toList() ??
-        const <SiftItem>[];
+    final libraryAsync = ref.watch(libraryProvider(ItemFilters.all));
+    final items = libraryAsync.value?.visible ?? const <SiftItem>[];
+    final loading = libraryAsync.isLoading && !libraryAsync.hasValue;
+    final categories = ref.watch(categoriesProvider).value ?? const <Category>[];
+    final settings = ref.watch(appSettingsProvider);
+
     return LargeTitlePage(
       title: 'Hi, $name',
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Tooltip(
-            message: 'Search',
-            child: CupertinoButton(
-              padding: const EdgeInsets.all(6),
-              minimumSize: const Size(44, 44),
-              onPressed: () => SearchScreen.open(context),
-              child: const Icon(CupertinoIcons.search, size: 24, color: SiftColors.text),
+            message: 'Search saved items',
+            child: Semantics(
+              button: true,
+              label: 'Search saved items',
+              child: PressScale(
+                child: GestureDetector(
+                  key: const ValueKey('home-search'),
+                  onTap: () => SearchScreen.open(context),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: const Color(0x99FFFFFF),
+                      border: Border.all(color: SiftColors.glassStroke),
+                    ),
+                    child: const Icon(
+                      CupertinoIcons.search,
+                      size: 18,
+                      color: SiftColors.text,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
-          const NotificationBell(),
+          const SizedBox(width: 8),
           Tooltip(
-            message: 'Profile',
+            message: 'Profile & settings',
             child: GestureDetector(
               key: const ValueKey('home-avatar'),
-              onTap: () => onOpenTab(4),
-              child: Padding(
-                padding: const EdgeInsets.only(left: 4),
-                // small avatars stay on their first frame
-                child: SiftAvatar(id: me?.avatarId ?? 'fox', size: 34, initial: me?.initial),
-              ),
+              onTap: () {
+                Haptics.selection();
+                onOpenTab(3);
+              },
+              // small avatars stay on their first frame
+              child: SiftAvatar(id: me?.avatarId ?? 'fox', size: 36, initial: me?.initial),
             ),
           ),
         ],
       ),
       bottomPadding: SiftSpace.navClearance + SiftSpace.lg,
       slivers: [
+        CupertinoSliverRefreshControl(
+          onRefresh: () => LibraryRepository.instance.sync(full: true),
+        ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(
             SiftSpace.margin,
@@ -76,101 +175,60 @@ class HomeTab extends ConsumerWidget {
                 "Here's what's happening in your Sift.",
                 style: SiftText.bodyLg.copyWith(color: SiftColors.textSecondary),
               ),
-              const SizedBox(height: SiftSpace.lg),
-              // ask bar
-              PressScale(
-                child: GestureDetector(
-                  onTap: () => ChatScreen.openNew(context),
-                  child: GlassPanel(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-                    radius: const BorderRadius.all(Radius.circular(SiftRadii.pill)),
-                    fill: const Color(0xB3FFFFFF),
-                    child: Row(
-                      children: [
-                        const SparkleMark(size: 20),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            'Ask Sift anything…',
-                            style: SiftText.bodyLg.copyWith(color: SiftColors.textSecondary),
-                          ),
-                        ),
-                        Container(
-                          width: 32,
-                          height: 32,
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: SiftGradients.gold,
-                          ),
-                          child: const Icon(
-                            CupertinoIcons.arrow_up,
-                            size: 16,
-                            color: SiftColors.text,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
               const SizedBox(height: SiftSpace.md),
-              if (recent.isNotEmpty)
-                _RecentSaves(items: recent, onSeeAll: () => onOpenTab(1))
+              const SmartClipboardBanner(),
+              LiveProcessingPill(
+                items: items,
+                onTap: (active) {
+                  if (active.length == 1) {
+                    ItemDetailScreen.open(context, active.first);
+                  } else {
+                    onOpenTab(1);
+                  }
+                },
+              ),
+              AskPromptBar(
+                onSubmit: (prompt) => ChatScreen.openNew(context, initialPrompt: prompt),
+                onOpenHistory: () => AskTab.open(context, previous: 'Home'),
+              ),
+              const SizedBox(height: SiftSpace.lg),
+              if (loading || items.isNotEmpty)
+                RecentSavesSection(
+                  items: items,
+                  categories: categories,
+                  readItemIds: settings.readItemIds,
+                  loading: loading,
+                  onSeeAll: () => onOpenTab(1),
+                  onTapItem: (item) => ItemDetailScreen.open(context, item),
+                  onMoreItem: (item, btnCtx) =>
+                      _onMoreItem(context, ref, item, categories, btnCtx),
+                )
               else
-                GlassPanel(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text('Your feed', style: SiftText.titleMd),
-                          const Spacer(),
-                          const StatusChip(status: SiftStatus.pending, label: 'Setting up'),
-                        ],
-                      ),
-                      const SizedBox(height: SiftSpace.xs),
-                      Text(
-                        'Save a few things you like and Sift will start '
-                        'surfacing the best of them here.',
-                        style: SiftText.bodyMd.copyWith(color: SiftColors.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: GroupedSection(
-            header: 'Get started',
-            children: [
-              GroupedTile(
-                icon: CupertinoIcons.link,
-                title: 'Save a link',
-                subtitle: 'Paste a post, video or article',
-                onTap: () => showSaveLinkSheet(context),
-              ),
-              GroupedTile(
-                icon: CupertinoIcons.square_arrow_down,
-                title: recent.isEmpty ? 'Save your first item' : 'Save from other apps',
-                subtitle: 'Share from any app to Sift',
-                onTap: () => showSaveHelp(context),
-              ),
-              GroupedTile(
-                icon: CupertinoIcons.sparkles,
-                title: 'Personalize Sift',
-                subtitle: 'Pick topics and summary style',
-                onTap: () => Navigator.of(context).push(
+                const _EmptyFeedCard(),
+              const SizedBox(height: SiftSpace.lg),
+              OnboardingOrDigestCard(
+                items: items,
+                categories: categories,
+                dismissed: settings.onboardingDismissed,
+                shareHelpOpened: settings.shareHelpOpened,
+                onDismiss: () =>
+                    ref.read(appSettingsProvider.notifier).dismissOnboarding(),
+                onSaveLink: () => showSaveLinkSheet(context),
+                onShareHelp: () {
+                  ref.read(appSettingsProvider.notifier).markShareHelpOpened();
+                  showSaveHelp(context);
+                },
+                onPersonalize: () => Navigator.of(context).push(
                   CupertinoPageRoute<void>(
                     builder: (_) => const PersonalizationScreen(previous: 'Home'),
                   ),
                 ),
-              ),
-              GroupedTile(
-                icon: CupertinoIcons.chat_bubble_2,
-                title: 'Try Ask Sift',
-                subtitle: 'Questions answered from your saves',
-                onTap: () => onOpenTab(2),
+                onTryAsk: () => ChatScreen.openNew(context),
+                onSummarizeWeek: () => ChatScreen.openNew(
+                  context,
+                  initialPrompt: "Summarize this week's saves",
+                ),
+                onOpenItem: (item) => ItemDetailScreen.open(context, item),
               ),
             ],
           ),
@@ -222,56 +280,34 @@ class HomeTab extends ConsumerWidget {
   }
 }
 
-/// Horizontal row of the latest saves.
-class _RecentSaves extends StatelessWidget {
-  const _RecentSaves({required this.items, required this.onSeeAll});
-  final List<SiftItem> items;
-  final VoidCallback onSeeAll;
+class _EmptyFeedCard extends StatelessWidget {
+  const _EmptyFeedCard();
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Text('Recently saved', style: SiftText.titleMd),
-            const Spacer(),
-            CupertinoButton(
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(44, 32),
-              onPressed: onSeeAll,
-              child: Text('See all', style: SiftText.labelLg.copyWith(color: SiftColors.goldDeep)),
-            ),
-          ],
-        ),
-        const SizedBox(height: SiftSpace.xs),
-        SizedBox(
-          height: 214,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            itemCount: items.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 12),
-            itemBuilder: (context, i) => SizedBox(
-              width: 220,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: ItemCard(
-                  item: items[i],
-                  forcePortrait: false,
-                  onTap: () => ItemDetailScreen.open(context, items[i]),
-                ),
-              ),
-            ),
+    return GlassPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('Your feed', style: SiftText.titleMd),
+              const Spacer(),
+              const StatusChip(status: SiftStatus.pending, label: 'Setting up'),
+            ],
           ),
-        ),
-      ],
+          const SizedBox(height: SiftSpace.xs),
+          Text(
+            'Save a few things you like and Sift will start surfacing the best of them here.',
+            style: SiftText.bodyMd.copyWith(color: SiftColors.textSecondary),
+          ),
+        ],
+      ),
     );
   }
 }
 
-/// Bell with an unread badge; opens Notifications.
+/// Bell with a non-clipping unread badge; opens Notifications.
 class NotificationBell extends StatelessWidget {
   const NotificationBell({super.key});
 
@@ -288,36 +324,46 @@ class NotificationBell extends StatelessWidget {
             minimumSize: const Size(44, 44),
             onPressed: () {
               Haptics.selection();
-              Navigator.of(
-                context,
-              ).push(CupertinoPageRoute<void>(builder: (_) => const NotificationsScreen()));
+              Navigator.of(context).push(
+                CupertinoPageRoute<void>(builder: (_) => const NotificationsScreen()),
+              );
             },
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                const Icon(CupertinoIcons.bell, size: 26, color: SiftColors.text),
-                if (unread > 0)
-                  Positioned(
-                    right: -4,
-                    top: -3,
-                    child: Container(
-                      constraints: const BoxConstraints(minWidth: 18),
-                      height: 18,
-                      padding: const EdgeInsets.symmetric(horizontal: 5),
-                      alignment: Alignment.center,
-                      decoration: ShapeDecoration(
-                        shape: const StadiumBorder(
-                          side: BorderSide(color: SiftColors.canvas, width: 2),
+            child: SizedBox(
+              width: 38,
+              height: 30,
+              child: Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.center,
+                children: [
+                  const Icon(CupertinoIcons.bell, size: 23, color: SiftColors.text),
+                  if (unread > 0)
+                    Positioned(
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        constraints: const BoxConstraints(minWidth: 18),
+                        height: 17,
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        alignment: Alignment.center,
+                        decoration: const ShapeDecoration(
+                          shape: StadiumBorder(
+                            side: BorderSide(color: SiftColors.canvas, width: 1.5),
+                          ),
+                          color: SiftColors.goldDeep,
                         ),
-                        color: SiftColors.goldDeep,
-                      ),
-                      child: Text(
-                        unread > 9 ? '9+' : '$unread',
-                        style: SiftText.labelSm.copyWith(fontSize: 10, color: Colors.white),
+                        child: Text(
+                          unread > 9 ? '9+' : '$unread',
+                          style: SiftText.labelSm.copyWith(
+                            fontSize: 9.5,
+                            height: 1,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         );
