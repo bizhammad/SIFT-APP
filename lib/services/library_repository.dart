@@ -69,7 +69,7 @@ class LibraryRepository extends ChangeNotifier {
   bool _loaded = false;
   Completer<void> _ready = Completer<void>();
   bool syncing = false;
-  bool _flushing = false;
+  Future<bool>? _flushing;
   Timer? _poll;
   Timer? _persistTimer;
   StreamSubscription<void>? _reconnectSub;
@@ -209,7 +209,7 @@ class LibraryRepository extends ChangeNotifier {
     notifyListeners();
     try {
       await _flush();
-      if (_outbox.isNotEmpty && _net.offline) return;
+      if (_owner != owner || (_outbox.isNotEmpty && _net.offline)) return;
       final api = Backend.api;
       final catsVersion = _catsVersion;
       final cats = await api.getCategories();
@@ -479,32 +479,33 @@ class LibraryRepository extends ChangeNotifier {
 
   /// Sends queued changes in order. Stops at the first one that can't be
   /// sent yet (offline / server error); drops ones the server refuses.
-  Future<bool> _flush() async {
-    if (_flushing || _owner == null) return false;
-    _flushing = true;
+  Future<bool> _flush() =>
+      _flushing ??= _drainOutbox().whenComplete(() => _flushing = null);
+
+  Future<bool> _drainOutbox() async {
+    final owner = _owner;
+    if (owner == null) return false;
     var changed = false;
-    try {
-      while (_outbox.isNotEmpty) {
-        final op = _outbox.first;
-        try {
-          await _send(op);
-          _outbox.remove(op);
-          changed = true;
-          _net.reportOnline();
-        } on ApiException catch (e) {
-          if (e.isOffline) {
-            _net.reportOffline();
-            break;
-          }
-          final dailyLimit = e.code == 'daily_quota';
-          if (!e.isPermanent && !dailyLimit) break; // 5xx / rate limit: later
-          _outbox.remove(op);
-          _drop(op, e);
-          changed = true;
+    while (_owner == owner && _outbox.isNotEmpty) {
+      final op = _outbox.first;
+      try {
+        await _send(op);
+        if (_owner != owner) return false;
+        _outbox.remove(op);
+        changed = true;
+        _net.reportOnline();
+      } on ApiException catch (e) {
+        if (_owner != owner) return false;
+        if (e.isOffline) {
+          _net.reportOffline();
+          break;
         }
+        final dailyLimit = e.code == 'daily_quota';
+        if (!e.isPermanent && !dailyLimit) break; // 5xx / rate limit: later
+        _outbox.remove(op);
+        _drop(op, e);
+        changed = true;
       }
-    } finally {
-      _flushing = false;
     }
     if (changed) _schedulePersist();
     return changed;

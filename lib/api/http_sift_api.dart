@@ -84,22 +84,6 @@ class HttpSiftApi implements SiftApi {
         if (t != null && options.extra['auth'] != false) options.headers['Authorization'] = 'Bearer $t';
         handler.next(options);
       },
-      onError: (e, handler) async {
-        final res = e.response;
-        final req = e.requestOptions;
-        if (res?.statusCode != 401 || req.extra['auth'] == false || req.extra['retried'] == true) {
-          return handler.next(e);
-        }
-        final ok = await _refreshTokens();
-        if (!ok) return handler.next(e);
-        req.extra['retried'] = true;
-        req.headers['Authorization'] = 'Bearer ${await this.tokens.access()}';
-        try {
-          handler.resolve(await _dio.fetch<dynamic>(req));
-        } on DioException catch (e2) {
-          handler.next(e2);
-        }
-      },
     ));
   }
 
@@ -147,7 +131,16 @@ class HttpSiftApi implements SiftApi {
 
   Future<T> _call<T>(Future<Response<dynamic>> Function() request, T Function(dynamic) parse) async {
     try {
-      final res = await request();
+      Response<dynamic> res;
+      try {
+        res = await request();
+      } on DioException catch (e) {
+        final options = e.requestOptions;
+        if (e.response?.statusCode != 401 || options.extra['auth'] == false || !await _refreshTokens()) {
+          rethrow;
+        }
+        res = await _dio.fetch<dynamic>(options);
+      }
       return parse(res.data);
     } on DioException catch (e) {
       throw toApiException(e);
